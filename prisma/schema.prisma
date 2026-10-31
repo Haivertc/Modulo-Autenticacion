@@ -1,0 +1,22 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Rol {
+  ADMIN
+  ESTUDIANTE
+}
+
+model Usuario {
+  id         Int    @id @default(autoincrement())
+  usuario    String @unique @db.VarChar(50)
+  clave_hash String @db.VarChar(255)
+  rol        Rol    @default(ESTUDIANTE)
+
+  @@map("usuarios")
+}
