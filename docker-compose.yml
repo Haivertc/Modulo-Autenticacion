@@ -1,0 +1,14 @@
+# PostgreSQL local para desarrollo (en producción se usa AWS RDS)
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: autenticacion-postgres
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "5432:5432"
+    volumes:
+      - autenticacion-data:/var/lib/postgresql/data
+
+volumes:
+  autenticacion-data:
