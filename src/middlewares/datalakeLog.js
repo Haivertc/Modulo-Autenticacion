@@ -22,6 +22,8 @@ const RUTAS_EXCLUIDAS = [
 // Login, registro y cambio de clave: el cuerpo nunca se registra
 const RUTA_CUERPO_OMITIDO = /^\/api\/auth\/(login|registro|register|signup|cambiar-clave|cambio-clave|clave|password)(\/|$)/i;
 
+const TRACE_ID_VALIDO = /^[A-Za-z0-9-]{1,128}$/;
+
 const directoriosCreados = new Set();
 
 const generarTraceId = () => crypto.randomBytes(8).toString('hex');
@@ -93,9 +95,9 @@ const escribirArchivo = (dir, archivo, linea) => {
   }
 };
 
-const emitir = (req, res, inicio, ruta, query, traceId) => {
+// ts = hora de LLEGADA de la petición; el archivo .jsonl se elige por esa hora
+const emitir = (req, res, inicio, ts, ruta, query, traceId) => {
   try {
-    const ts = new Date().toISOString();
     const instancia = process.env.HOSTNAME || 'local';
     const locals = res.locals || {};
     const identidadPropia = Object.prototype.hasOwnProperty.call(locals, 'datalakeUserId');
@@ -136,7 +138,9 @@ const datalakeLog = (req, res, next) => {
     if (res.locals && res.locals.datalakeActivo) return next();
 
     const inicio = req.datalakeInicio || process.hrtime.bigint();
-    const traceId = encabezado(req, 'x-trace-id') || generarTraceId();
+    const ts = new Date(req.datalakeLlegada || Date.now()).toISOString();
+    const recibido = encabezado(req, 'x-trace-id');
+    const traceId = recibido && TRACE_ID_VALIDO.test(recibido) ? recibido : generarTraceId();
     const { ruta, query } = separarUrl(req.originalUrl || req.url || '');
 
     res.locals.datalakeActivo = true;
@@ -144,7 +148,7 @@ const datalakeLog = (req, res, next) => {
     res.setHeader('x-trace-id', traceId);
 
     if (!esRutaExcluida(ruta)) {
-      res.once('finish', () => emitir(req, res, inicio, ruta, query, traceId));
+      res.once('finish', () => emitir(req, res, inicio, ts, ruta, query, traceId));
     }
   } catch {
     // nunca propagar
@@ -153,9 +157,10 @@ const datalakeLog = (req, res, next) => {
 };
 
 // Se registra ANTES de cualquier otro middleware: solo anota la hora de llegada,
-// para que latency_ms cuente también el parseo del cuerpo.
+// para que ts y latency_ms cuenten también el parseo del cuerpo.
 datalakeLog.marcarLlegada = (req, res, next) => {
   try {
+    req.datalakeLlegada = Date.now();
     req.datalakeInicio = process.hrtime.bigint();
   } catch {
     // nunca propagar

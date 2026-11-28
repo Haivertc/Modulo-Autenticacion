@@ -18,7 +18,7 @@ const login = async (req, res) => {
   identidadLog(res, null, null);
 
   if (typeof usuario !== 'string' || typeof clave !== 'string' || !usuario || !clave) {
-    res.locals.errorType = 'CredencialesInvalidas';
+    res.locals.errorType = 'ValidacionFallida';
     return res.status(400).json({ message: 'Los campos usuario y clave son obligatorios' });
   }
 

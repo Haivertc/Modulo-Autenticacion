@@ -23,7 +23,15 @@ const dbFalso = new Module(dbPath);
 dbFalso.filename = dbPath;
 dbFalso.loaded = true;
 dbFalso.exports = {
-  prisma: { usuario: { findUnique: async ({ where }) => USUARIOS[where.usuario] || null } },
+  prisma: {
+    usuario: {
+      findUnique: async ({ where }) => {
+        // 'lento' simula una consulta demorada para distinguir hora de llegada y de fin
+        if (where.usuario === 'lento') await new Promise((r) => setTimeout(r, 300));
+        return USUARIOS[where.usuario] || null;
+      },
+    },
+  },
   dbConnect: async () => {},
 };
 require.cache[dbPath] = dbFalso;
@@ -136,6 +144,40 @@ test('reutiliza el x-trace-id recibido y lo devuelve', async () => {
   assert.equal(r.role, null);
 });
 
+test('x-trace-id inválido se reemplaza por uno generado', async () => {
+  const invalidos = ['con espacios', 'guion_bajo', 'a'.repeat(129), 'punto.x', 'a/b', '%C3%B1'];
+  for (const malo of invalidos) {
+    lineas = [];
+    const res = await fetch(`${base}/api/auth/nada`, { headers: { 'x-trace-id': malo } });
+    const devuelto = res.headers.get('x-trace-id');
+    assert.match(devuelto, /^[0-9a-f]{16}$/, `debe reemplazar ${malo}`);
+    const [r] = await esperarLineas();
+    assert.equal(r.trace_id, devuelto);
+  }
+});
+
+test('x-trace-id válido en el límite (128 caracteres con guiones) se conserva', async () => {
+  const largo = `A-${'z9'.repeat(63)}`;
+  assert.equal(largo.length, 128);
+  const res = await fetch(`${base}/api/auth/nada`, { headers: { 'x-trace-id': largo } });
+  assert.equal(res.headers.get('x-trace-id'), largo);
+  const [r] = await esperarLineas();
+  assert.equal(r.trace_id, largo);
+});
+
+test('ts es la hora de llegada de la petición, no la de fin', async () => {
+  const antes = Date.now();
+  const res = await login({ usuario: 'lento', clave: 'x' });
+  const despues = Date.now();
+  assert.equal(res.status, 401);
+  assert.ok(despues - antes >= 290, 'la petición debe tardar ~300 ms');
+
+  const [r] = await esperarLineas();
+  const ts = Date.parse(r.ts);
+  assert.ok(ts >= antes - 5 && ts <= antes + 100, `ts (${r.ts}) debe estar cerca de la llegada`);
+  assert.ok(r.latency_ms >= 290, 'latency_ms cubre toda la petición');
+});
+
 test('genera un trace_id de 16 hex si no llega y lo devuelve', async () => {
   const res = await fetch(`${base}/api/auth/nada`);
   const devuelto = res.headers.get('x-trace-id');
@@ -171,6 +213,16 @@ test('login fallido: error_type = CredencialesInvalidas y user_id null', async (
   assert.equal(r.error_type, 'CredencialesInvalidas');
   assert.equal(r.user_id, null);
   assert.equal(r.role, null);
+  assert.equal(r.request_body, '<omitido>');
+});
+
+test('login con campos faltantes: error_type = ValidacionFallida', async () => {
+  const res = await login({ usuario: 'admin' });
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { message: 'Los campos usuario y clave son obligatorios' });
+  const [r] = await esperarLineas();
+  assert.equal(r.error_type, 'ValidacionFallida');
+  assert.equal(r.user_id, null);
   assert.equal(r.request_body, '<omitido>');
 });
 
