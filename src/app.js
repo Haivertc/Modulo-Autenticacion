@@ -3,12 +3,15 @@ const cors = require('cors');
 const morgan = require('morgan');
 
 const authRoutes = require('./routes/auth.routes');
+const datalakeLog = require('./middlewares/datalakeLog');
 
 const app = express();
 
 // Middlewares
+app.use(datalakeLog.marcarLlegada);
 app.use(cors());
 app.use(express.json());
+app.use(datalakeLog);
 app.use(morgan('dev'));
 
 // Health check
@@ -29,7 +32,12 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   console.error(err);
 
+  // Si el error ocurrió antes del middleware del datalake (p. ej. al parsear el JSON),
+  // se activa aquí para que la petición igual quede registrada y lleve x-trace-id.
+  datalakeLog(req, res, () => {});
+
   if (err.type === 'entity.parse.failed') {
+    res.locals.errorType = 'JsonInvalido';
     return res.status(400).json({ message: 'JSON inválido en el cuerpo de la petición' });
   }
 
